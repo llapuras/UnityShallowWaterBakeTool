@@ -1,0 +1,65 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: LongBendWater
+  m_Shader: {fileID: 4800000, guid: dd316bd9042048a4fbee890d77a843cf, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _FoamNormalMap:
+        m_Texture: {fileID: 2800000, guid: a88c4676fb25626449c875c2830ff57c, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FoamTex:
+        m_Texture: {fileID: 2800000, guid: 036304c3cca92dc44b836c61f94a2fb9, type: 3}
+        m_Scale: {x: 0.05, y: 0.05}
+        m_Offset: {x: 0, y: 0}
+    - _Noise:
+        m_Texture: {fileID: 2800000, guid: c31d77d6c33afc341bd811f58761ea4f, type: 3}
+        m_Scale: {x: 0.5, y: 0.25}
+        m_Offset: {x: 0, y: 0}
+    - _Sky:
+        m_Texture: {fileID: 8900000, guid: 4c60462a3afb84b498d67f74042346d1, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Bend: 1.6
+    - _Clarity: 0.724
+    - _ContactFade: 0.3
+    - _FoamCutoff: 0.235
+    - _FoamNormalStrength: 0.2
+    - _FoamRoughness: 1
+    - _FoamSoftness: 0.5
+    - _FoamTiling: 4
+    - _Glint: 1.5
+    - _IOR: 1.328
+    - _MaxDistortion: 1.34
+    - _Opacity: 1
+    - _Reflection: 2.5
+    - _RefractionDepth: 0
+    - _Ripple: 0.05
+    - _Roughness: 0.015
+    - _SkyFill: 0
+    - _White: 0.19
+    m_Colors:
+    - _Absorb: {r: 0.73, g: 0.76, b: 0.52, a: 0}
+    - _Deep: {r: 0, g: 1, b: 0.92107415, a: 1}
+  m_BuildTextureStacks: []

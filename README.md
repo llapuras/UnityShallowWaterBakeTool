@@ -2,6 +2,19 @@
 
 在 Unity 场景中绘制河道曲线，采样地形和碰撞体，运行 GPU 浅水模拟，再把指定模拟步保存成可独立渲染的水面。
 
+## 直接体验关卡
+
+LongBend 的 Channel.asset 使用 Unity 原生二进制格式，保留完整精度。请保持此文件为二进制格式，强制转成 YAML 会使文件超过 GitHub 单文件限制。
+
+在 Project 窗口打开任一场景，点击 Play 进入小球模式。按 3 顺流漂移，按 1 切换到点水模式。
+
+| 关卡 | 场景文件 | 模拟分辨率 |
+| --- | --- | --- |
+| StoneRun · 小河 | `Assets/River/StoneRun/StoneRun.unity` | 256 × 512 |
+| LongBend · 多弯道大河 | `Assets/River/LongBend/LongBend.unity` | 1232 × 3688 |
+
+两个关卡共用 StoneRun 目录中的河岸材质、纹理和着色器。关卡使用已烘焙的 Unity 资产，无需安装 Houdini。
+
 ## 开始使用
 
 1. 在 Unity Hub 添加仓库根目录。开发环境为 Unity 2022.3.34f1c1、URP 14.0.11，需要支持 Compute Shader 的显卡。

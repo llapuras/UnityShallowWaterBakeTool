@@ -6,3 +6,4 @@
 *.meta text eol=lf
 *.png binary
 *.exr binary
+Assets/River/LongBend/Channel.asset binary
