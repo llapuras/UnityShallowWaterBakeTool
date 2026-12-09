@@ -66,6 +66,21 @@ namespace StoneRun.EditorTools {
                 foreach(var key in new[]{"_FoamFlowSpeed","_FoamCycleDuration","_FoamFlowSmoothing"})
                     Require(mat.HasProperty(key)&&Mathf.Approximately(mat.GetFloat(key),liveMaterial.GetFloat(key)),"Baked foam mismatch "+key);
                 Debug.Log("FOAM_EXPORT_PASS");
+                var sizing=new RiverAssets.Options{resolution=RiverAssets.MapResolution.AutoPOT};
+                Require(sizing.MapSize(1232,3688)==new Vector2Int(1024,4096),"POT size");
+                sizing.down=1;
+                Require(sizing.MapSize(256,512)==new Vector2Int(128,256),"Half size");
+                sizing.folder=path.folder;sizing.meshType=0;sizing.height=true;
+                sizing.resolution=RiverAssets.MapResolution.Custom;
+                sizing.customWidth=157;sizing.customHeight=83;
+                var customDir=RiverAssets.Export(r,sizing);
+                foreach(string suffix in new[]{"_Flow.exr","_Foam.png","_Height.exr"}){
+                    var mapPath=Directory.GetFiles(customDir,"*"+suffix).Single().Replace('\\','/');
+                    var map=AssetDatabase.LoadAssetAtPath<Texture2D>(mapPath);
+                    Require(map&&map.width==157&&map.height==83,"Custom dimensions "+suffix);
+                }
+                Require(r.CompletedTicks==90,"Resolution change advanced simulation");
+                Debug.Log("MAP_RESOLUTION_PASS");
                 var v=prefab.GetComponent<MeshFilter>().sharedMesh.vertices;
                 Require(v.Length>0&&v.All(p=>!float.IsNaN(p.y)&&!float.IsInfinity(p.y)),"Invalid surface");
                 Debug.Log($"RIVER_CHECK_PASS  ticks={r.CompletedTicks} grid={r.bed.width}x{r.bed.height} vertices={v.Length}");

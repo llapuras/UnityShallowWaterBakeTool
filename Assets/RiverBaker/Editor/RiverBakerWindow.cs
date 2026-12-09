@@ -248,7 +248,8 @@ public sealed class RiverBakerWindow : EditorWindow {
         if(!previews[mode])previews[mode]=new Material(Shader.Find("Hidden/RiverBaker/FieldPreview")){hideFlags=HideFlags.HideAndDontSave};
         var m=previews[mode];m.SetFloat("_Mode",mode);
         m.SetVector("_Range",new Vector4(bounds.min.y-.1f,bounds.max.y+.1f,0,0));
-        EditorGUI.DrawPreviewTexture(rect,tex,m,ScaleMode.StretchToFill);
+        EditorGUI.DrawRect(rect,new Color(.075f,.075f,.075f));
+        EditorGUI.DrawPreviewTexture(rect,tex,m,ScaleMode.ScaleToFit,(float)tex.width/tex.height);
     }
     void Preview(){
         var sv=SceneView.lastActiveSceneView;
@@ -355,7 +356,7 @@ public sealed class RiverBakerWindow : EditorWindow {
     }
     void Map(Texture tex,int mode,string label,Bounds b){
         using(new EditorGUILayout.VerticalScope(EditorStyles.helpBox,GUILayout.ExpandWidth(true))){
-            Rect rect=GUILayoutUtility.GetRect(40,72,GUILayout.ExpandWidth(true));DrawField(tex,mode,rect,b);
+            Rect rect=GUILayoutUtility.GetRect(40,Clamp(position.width*.30f,118,185),GUILayout.ExpandWidth(true));DrawField(tex,mode,rect,b);
             GUILayout.Label(label,EditorStyles.centeredGreyMiniLabel,GUILayout.ExpandWidth(true));
         }
     }
@@ -364,6 +365,35 @@ public sealed class RiverBakerWindow : EditorWindow {
             enabled=EditorGUILayout.ToggleLeft(label,enabled,GUILayout.ExpandWidth(true));
             using(new EditorGUI.DisabledScope(!enabled))return EditorGUILayout.Popup(current,choices,GUILayout.Width(120));
         }
+    }
+    static readonly string[] resolutionLabels={
+        "原始模拟分辨率","1/2 分辨率","1/4 分辨率","POT 自动适配","512 × 512","1024 × 1024",
+        "2048 × 2048","4096 × 4096","自定义宽高"
+    };
+    bool ResolutionPanel(Texture source,bool ready){
+        using(new EditorGUI.DisabledScope(!ready)){
+            opt.resolution=(RiverAssets.MapResolution)EditorGUILayout.Popup("贴图分辨率",(int)opt.resolution,resolutionLabels);
+            if(opt.resolution==RiverAssets.MapResolution.Custom){
+                using(new EditorGUILayout.HorizontalScope()){
+                    EditorGUILayout.PrefixLabel("自定义宽 × 高");
+                    opt.customWidth=EditorGUILayout.IntField(opt.customWidth,GUILayout.MinWidth(46));
+                    GUILayout.Label("×",GUILayout.Width(15));
+                    opt.customHeight=EditorGUILayout.IntField(opt.customHeight,GUILayout.MinWidth(46));
+                }
+            }
+        }
+        if(!ready)return false;
+        var size=opt.MapSize(source.width,source.height);
+        if(!RiverAssets.Options.ValidSize(size)){
+            EditorGUILayout.HelpBox($"贴图宽高须在 1 到 {RiverAssets.MaxMapSize} 之间。",MessageType.Warning);
+            return false;
+        }
+        EditorGUILayout.LabelField($"模拟  {source.width} × {source.height}     →     输出  {size.x} × {size.y}",EditorStyles.miniLabel);
+        if(opt.resolution==RiverAssets.MapResolution.AutoPOT)
+            EditorGUILayout.LabelField("宽、高分别取最接近的 2 的幂。",EditorStyles.miniLabel);
+        if((long)size.x*size.y>4096L*4096 && opt.HasMaps)
+            EditorGUILayout.HelpBox("大尺寸贴图会占用较多内存，导出时编辑器可能短暂停顿。",MessageType.Warning);
+        return true;
     }
     void Capture(){
         using(new EditorGUILayout.HorizontalScope()){
@@ -410,9 +440,7 @@ public sealed class RiverBakerWindow : EditorWindow {
                 Map(surface,0,"水面高度 · Y",mesh.bounds);Map(state,1,"Flow Map · XZ",mesh.bounds);Map(state,2,"Foam Map · R",mesh.bounds);
             }
         }else if(valid)EditorGUILayout.HelpBox(mesh?"模拟贴图未就绪，请点击重置。":"缺少河面 Mesh。",MessageType.Warning);
-        int w=ready?state.width:0,h=ready?state.height:0;
-        using(new EditorGUI.DisabledScope(!ready))
-            opt.down=EditorGUILayout.Popup("贴图分辨率",opt.down,ready?new[]{$"原始  {w} × {h}",$"1/2  {w/2} × {h/2}",$"1/4  {w/4} × {h/4}"}:new[]{"原始","1/2","1/4"});
+        bool sizeValid=ResolutionPanel(state,ready);
         Header("导出内容");
         opt.meshType=Format(ref opt.mesh,"水面 Mesh",opt.meshType,"Unity Asset","OBJ","Asset + OBJ");
         opt.png=Format(ref opt.flow,"Flow Map  ·  RG 流速 / B 深度",opt.png?1:0,"EXR","PNG")==1;
@@ -428,7 +456,7 @@ public sealed class RiverBakerWindow : EditorWindow {
         using(new EditorGUILayout.HorizontalScope()){
             using(new EditorGUI.DisabledScope(string.IsNullOrEmpty(lastFolder)))
                 if(GUILayout.Button("定位资产",GUILayout.Height(30)))EditorGUIUtility.PingObject(AssetDatabase.LoadAssetAtPath<DefaultAsset>(lastFolder));
-            using(new EditorGUI.DisabledScope(!ready))
+            using(new EditorGUI.DisabledScope(!ready||(opt.HasMaps&&!sizeValid)||(!opt.HasMaps&&!opt.mesh)))
                 if(Blue("导出当前帧"))Guard(()=>{
                     EditorUtility.DisplayProgressBar("River Baker","读取同一模拟步并写入资产",.4f);
                     lastFolder=RiverAssets.Export(river,opt).TrimEnd('/');

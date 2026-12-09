@@ -81,7 +81,11 @@ public static class RiverAssets {
         imp.wrapMode=TextureWrapMode.Clamp;imp.filterMode=FilterMode.Bilinear;imp.textureCompression=TextureImporterCompression.Uncompressed;
         imp.maxTextureSize=Mathf.Max(32,Mathf.NextPowerOfTwo(Mathf.Max(tex.width,tex.height)));
         if(exr){var s=imp.GetDefaultPlatformTextureSettings();s.format=TextureImporterFormat.RGBAFloat;imp.SetPlatformTextureSettings(s);}
-        imp.SaveAndReimport();return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        imp.SaveAndReimport();
+        var imported=AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        if(!imported||imported.width!=tex.width||imported.height!=tex.height)
+            throw new Exception($"贴图导入尺寸与 {tex.width} × {tex.height} 不符，请检查平台导入设置。{path}");
+        return imported;
     }
     // Match GPU clamp sampling: texel centers are at (i + 0.5) / size.
     static Color Sample(NativeArray<Color> tex,int width,int height,float u,float v){
@@ -101,9 +105,34 @@ public static class RiverAssets {
         }
         AssetDatabase.ImportAsset(file);
     }
+    public enum MapResolution { Original, Half, Quarter, AutoPOT, Square512, Square1024, Square2048, Square4096, Custom }
+    public static int MaxMapSize=>Mathf.Min(16384,SystemInfo.maxTextureSize);
+
     [Serializable] public class Options {
         public bool mesh=true,flow=true,foam=true,height=false,prefab=true,png=false,foamEXR=false;
-        public int meshType=2,down;
+        public int meshType=2;
+        [UnityEngine.Serialization.FormerlySerializedAs("down")]
+        public MapResolution resolution;
+        public int customWidth=1024,customHeight=1024;
+        // Preserve the original 0/1/2 downsample API for editor scripts.
+        public int down {
+            get=>resolution==MapResolution.Half?1:resolution==MapResolution.Quarter?2:0;
+            set=>resolution=(MapResolution)Mathf.Clamp(value,0,2);
+        }
+        public Vector2Int MapSize(int width,int height){
+            switch(resolution){
+                case MapResolution.AutoPOT:
+                    return new Vector2Int(Mathf.ClosestPowerOfTwo(width),Mathf.ClosestPowerOfTwo(height));
+                case MapResolution.Square512: return new Vector2Int(512,512);
+                case MapResolution.Square1024: return new Vector2Int(1024,1024);
+                case MapResolution.Square2048: return new Vector2Int(2048,2048);
+                case MapResolution.Square4096: return new Vector2Int(4096,4096);
+                case MapResolution.Custom: return new Vector2Int(customWidth,customHeight);
+                default: return new Vector2Int(Mathf.Max(1,width>>down),Mathf.Max(1,height>>down));
+            }
+        }
+        public bool HasMaps=>flow||foam||height;
+        public static bool ValidSize(Vector2Int size)=>size.x>0&&size.y>0&&size.x<=MaxMapSize&&size.y<=MaxMapSize;
         public string folder="Assets/RiverBakes",prefix="";
     }
     [Serializable] public class Metadata {
@@ -115,9 +144,12 @@ public static class RiverAssets {
         var fields=Fields(r,out var surface,out var state);
         var size=fields.GetVector("_RiverExtent");var extent=new Vector2(size.x,size.y);
         var tick=r.CompletedTicks;var phase=fields.GetFloat("_StreamTime");
+        var output=opt.HasMaps?opt.MapSize(state.width,state.height):new Vector2Int(state.width,state.height);
+        if(!Options.ValidSize(output))throw new Exception($"贴图宽高须在 1 到 {MaxMapSize} 之间。");
+        int w=output.x,h=output.y;
+        bool native=w==state.width&&h==state.height;
         string prefix=Clean((string.IsNullOrWhiteSpace(opt.prefix)?r.name:opt.prefix)+"_T"+tick.ToString("D6"));
         string dir=DirectoryFor(opt.folder,prefix),basePath=dir+prefix;
-        int div=1<<opt.down,w=Mathf.Max(1,state.width/div),h=Mathf.Max(1,state.height/div);
         Texture2D surf=null,raw=null,flow=null,foam=null,level=null;Mesh sheet=null;
         try{
             // Both synchronous reads happen in one editor callback. No simulation step between them.
@@ -139,12 +171,34 @@ public static class RiverAssets {
             if(opt.flow)flow=new Texture2D(w,h,opt.png?TextureFormat.RGBA32:TextureFormat.RGBAFloat,false,true);
             if(opt.foam)foam=new Texture2D(w,h,opt.foamEXR?TextureFormat.RGBAFloat:TextureFormat.RGBA32,false,true);
             if(opt.height)level=new Texture2D(w,h,TextureFormat.RGBAFloat,false,true);
-            if(flow||foam||level)for(int y=0;y<h;y++)for(int x=0;x<w;x++){
-                float u=(x+.5f)/w,v=(y+.5f)/h;
-                Color c=raw?(div==1?cells[y*w+x]:Sample(cells,raw.width,raw.height,u,v)):Color.clear;
-                if(flow)flow.SetPixel(x,y,opt.png?new Color((128+c.g*31.75f)/255,(128+c.b*31.75f)/255,c.r/8,1):new Color(c.g,c.b,c.r,1));
-                if(foam)foam.SetPixel(x,y,new Color(c.a,c.a,c.a,1));
-                if(level){float a=(div==1?heights[y*w+x]:Sample(heights,surf.width,surf.height,u,v)).r;level.SetPixel(x,y,new Color(a,a,a,1));}
+            // Keep full-size captures bit-exact. Other resolutions sample the same grid UVs
+            // for every channel. Mesh heights above always use the full simulation surface.
+            if(opt.HasMaps){
+                int sw=state.width,sh=state.height;
+                var vf=flow&&!opt.png?flow.GetPixelData<Color>(0):default;
+                var vp=flow&&opt.png?flow.GetPixelData<Color32>(0):default;
+                var af=foam&&opt.foamEXR?foam.GetPixelData<Color>(0):default;
+                var ap=foam&&!opt.foamEXR?foam.GetPixelData<Color32>(0):default;
+                var hf=level?level.GetPixelData<Color>(0):default;
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                    int id=y*w+x;
+                    float u=(x+.5f)/w,v=(y+.5f)/h;
+                    if(opt.flow||opt.foam){
+                        Color c=native?cells[id]:Sample(cells,sw,sh,u,v);
+                        if(opt.flow){
+                            if(opt.png)vp[id]=new Color((128+c.g*31.75f)/255,(128+c.b*31.75f)/255,c.r/8,1);
+                            else vf[id]=new Color(c.g,c.b,c.r,1);
+                        }
+                        if(opt.foam){
+                            var maskValue=new Color(c.a,c.a,c.a,1);
+                            if(opt.foamEXR)af[id]=maskValue;else ap[id]=maskValue;
+                        }
+                    }
+                    if(opt.height){
+                        float a=(native?heights[id]:Sample(heights,sw,sh,u,v)).r;
+                        hf[id]=new Color(a,a,a,1);
+                    }
+                }
             }
             Texture2D fm=flow?SaveMap(flow,basePath+"_Flow"+(opt.png?".png":".exr"),!opt.png):null;
             Texture2D mask=foam?SaveMap(foam,basePath+"_Foam"+(opt.foamEXR?".exr":".png"),opt.foamEXR):null;
