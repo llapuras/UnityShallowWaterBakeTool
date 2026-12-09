@@ -9,6 +9,9 @@ public sealed class RiverBakerWindow : EditorWindow {
     [SerializeField] RiverPath path;
     [SerializeField] StoneRunRiver river;
     [SerializeField] int tab,index;
+    [SerializeField] string editRiverId,editPathId;
+    [System.NonSerialized] int rebindTicks;
+    [System.NonSerialized] bool restoreEditTarget;
     [SerializeField] float defaultWidth=6,offset=.45f;
     [SerializeField] bool snap=true,editing,adding;
     [SerializeField] RiverAssets.Options opt=new RiverAssets.Options();
@@ -28,7 +31,9 @@ public sealed class RiverBakerWindow : EditorWindow {
         titleContent=new GUIContent("River Baker",EditorGUIUtility.IconContent("MeshFilter Icon").image);
         SceneView.duringSceneGui+=Scene;Undo.undoRedoPerformed+=UndoChange;
         EditorApplication.update+=Tick;EditorApplication.playModeStateChanged+=PlayChanged;
-        if(!river&&!path)PickSelection();Refresh();
+        if(!river&&!path)PickSelection();
+        QueueRebind(!EditorApplication.isPlayingOrWillChangePlaymode);
+        Refresh();
     }
     void OnDisable(){
         SceneView.duringSceneGui-=Scene;Undo.undoRedoPerformed-=UndoChange;
@@ -38,7 +43,62 @@ public sealed class RiverBakerWindow : EditorWindow {
         if(tint)DestroyImmediate(tint);
         SceneView.RepaintAll();
     }
-    void PlayChanged(PlayModeStateChange change){playing=false;editing=adding=false;Repaint();}
+    static bool InScene(Component c)=>c && !EditorUtility.IsPersistent(c) &&
+        c.gameObject.scene.IsValid() && c.gameObject.scene.isLoaded;
+    static string SceneId(Component c)=>InScene(c)&&!string.IsNullOrEmpty(c.gameObject.scene.path)
+        ? GlobalObjectId.GetGlobalObjectIdSlow(c).ToString() : "";
+    static T Resolve<T>(string key) where T:Component {
+        if(string.IsNullOrEmpty(key)||!GlobalObjectId.TryParse(key,out var id))return null;
+        var c=GlobalObjectId.GlobalObjectIdentifierToObjectSlow(id) as T;
+        return InScene(c)?c:null;
+    }
+    void QueueRebind(bool restore){
+        restoreEditTarget=restore;
+        rebindTicks=12;
+    }
+    void PlayChanged(PlayModeStateChange change){
+        playing=false;editing=adding=false;
+        if(change==PlayModeStateChange.ExitingEditMode){
+            editRiverId=SceneId(river);editPathId=SceneId(path);
+        }
+        if(change==PlayModeStateChange.EnteredEditMode||change==PlayModeStateChange.EnteredPlayMode)
+            QueueRebind(change==PlayModeStateChange.EnteredEditMode);
+        else rebindTicks=0;
+        Repaint();
+    }
+    static bool Enabled(StoneRunRiver r)=>InScene(r)&&r.enabled&&r.gameObject.activeInHierarchy;
+    static bool Ready(Texture t)=>t is RenderTexture rt && rt && rt.IsCreated();
+    void Rebind(){
+        // Scene reload can invalidate a serialized component even while its name is still visible.
+        if(restoreEditTarget){
+            var prior=Resolve<StoneRunRiver>(editRiverId);
+            var priorPath=Resolve<RiverPath>(editPathId);
+            if(prior)river=prior;
+            if(priorPath)path=priorPath;
+            if((!prior&&!string.IsNullOrEmpty(editRiverId)||!priorPath&&!string.IsNullOrEmpty(editPathId))&&rebindTicks>0)return;
+            restoreEditTarget=false;editRiverId=editPathId="";
+        }
+        if(!InScene(river)){
+            var selected=Selection.activeGameObject;
+            var candidate=selected?selected.GetComponentInParent<StoneRunRiver>():null;
+            if(!InScene(candidate)&&InScene(path))candidate=path.output;
+            if(!InScene(candidate)){
+                var rivers=FindObjectsOfType<StoneRunRiver>();
+                candidate=rivers.Length==1?rivers[0]:null;
+            }
+            river=InScene(candidate)?candidate:null;
+        }
+        if(tab==1&&!InScene(river)&&rebindTicks>0)return;
+        if(Enabled(river)&&river.bed&&river.solver&&SystemInfo.supportsComputeShaders){
+            var block=new MaterialPropertyBlock();
+            river.GetComponent<MeshRenderer>().GetPropertyBlock(block);
+            if(!Ready(block.GetTexture("_State"))||!Ready(block.GetTexture("_Surface"))){
+                if(rebindTicks>8)return;
+                river.ResetStream();
+            }
+        }
+        rebindTicks=0;Refresh();
+    }
     Texture2D boundBed;
     void UndoChange(){
         if(path&&path.output&&path.output.bed!=boundBed)path.output.ResetStream();
@@ -53,8 +113,11 @@ public sealed class RiverBakerWindow : EditorWindow {
         else if(!river){river=FindObjectOfType<StoneRunRiver>();if(river)tab=1;}
     }
     void Tick(){
+        if(rebindTicks>0 && EditorApplication.isPlaying==EditorApplication.isPlayingOrWillChangePlaymode){
+            --rebindTicks;Rebind();
+        }
         if(path&&lastTransform!=path.transform.localToWorldMatrix)Refresh();
-        if(playing && river && river.isActiveAndEnabled && !Application.isPlaying){
+        if(playing && Enabled(river) && !Application.isPlaying){
             double now=EditorApplication.timeSinceStartup;
             if(now-previous>=1.0/30){
                 bool simulate=river.simulate;
@@ -306,30 +369,50 @@ public sealed class RiverBakerWindow : EditorWindow {
         using(new EditorGUILayout.HorizontalScope()){
             var next=(StoneRunRiver)EditorGUILayout.ObjectField("目标河流",river,typeof(StoneRunRiver),true);
             if(GUILayout.Button("用选中项",GUILayout.Width(80))&&Selection.activeGameObject)next=Selection.activeGameObject.GetComponentInChildren<StoneRunRiver>();
-            if(next!=river){river=next;playing=false;status="";}
+            if(next!=river){river=next;playing=false;status="";restoreEditTarget=false;editRiverId="";if(river)QueueRebind(false);}
         }
-        if(!river||EditorUtility.IsPersistent(river)||!river.isActiveAndEnabled||!river.bed){EditorGUILayout.HelpBox("拖入已启用的 StoneRunRiver，或先烘焙河床。",MessageType.Info);return;}
-        Preview();
-        bool run=Application.isPlaying?river.simulate:playing;
-        using(new EditorGUILayout.HorizontalScope()){
-            if(GUILayout.Button(run?"暂停":"播放",GUILayout.Height(24))){
-                if(Application.isPlaying)river.simulate=!run;
-                else{playing=!run;previous=EditorApplication.timeSinceStartup;}
+        string issue=!InScene(river)?"请指定场景中的河流。":
+            !river.gameObject.activeInHierarchy?"目标物体或父物体未激活。":
+            !river.enabled?"StoneRunRiver 组件已禁用。":
+            !river.bed?"缺少 Bed 河床贴图，请检查 Channel.asset。":
+            !river.solver?"缺少 Solver，请指定 Stream.compute。":
+            !SystemInfo.supportsComputeShaders?"当前设备不支持计算着色器。":"";
+        if(issue!=""){
+            EditorGUILayout.HelpBox(issue,MessageType.Warning);
+            if(InScene(river)&&!river.enabled&&GUILayout.Button("启用河流组件")){
+                Undo.RecordObject(river,"Enable river");river.enabled=true;QueueRebind(false);
             }
-            if(GUILayout.Button("单步 +1",GUILayout.Height(24))){Pause();river.Step(1);SceneView.RepaintAll();}
-            if(GUILayout.Button("下一帧 +15",GUILayout.Height(24))){Pause();river.Step(15);SceneView.RepaintAll();}
-            if(GUILayout.Button("重置",GUILayout.Height(24))){Pause();river.ResetStream();SceneView.RepaintAll();}
+            if(GUILayout.Button("重新连接场景河流"))QueueRebind(false);
         }
-        EditorGUILayout.LabelField($"模拟步  {river.CompletedTicks:N0}       {river.CompletedTicks/360.0:F3} s       360 步 / 秒",EditorStyles.boldLabel);
+        Preview();
+        bool valid=issue=="";
+        using(new EditorGUI.DisabledScope(!valid)){
+            bool run=valid&&(Application.isPlaying?river.simulate:playing);
+            using(new EditorGUILayout.HorizontalScope()){
+                if(GUILayout.Button(run?"暂停":"播放",GUILayout.Height(24))){
+                    if(Application.isPlaying)river.simulate=!run;
+                    else{playing=!run;previous=EditorApplication.timeSinceStartup;}
+                }
+                if(GUILayout.Button("单步 +1",GUILayout.Height(24))){Pause();river.Step(1);SceneView.RepaintAll();}
+                if(GUILayout.Button("下一帧 +15",GUILayout.Height(24))){Pause();river.Step(15);SceneView.RepaintAll();}
+                if(GUILayout.Button("重置",GUILayout.Height(24))){Pause();river.ResetStream();SceneView.RepaintAll();}
+            }
+            if(valid)EditorGUILayout.LabelField($"模拟步  {river.CompletedTicks:N0}       {river.CompletedTicks/360.0:F3} s       360 步 / 秒",EditorStyles.boldLabel);
+        }
         Header("当前帧预览");
-        var block=new MaterialPropertyBlock();river.GetComponent<MeshRenderer>().GetPropertyBlock(block);
+        var block=new MaterialPropertyBlock();
+        if(valid)river.GetComponent<MeshRenderer>().GetPropertyBlock(block);
         var surface=block.GetTexture("_Surface");var state=block.GetTexture("_State");
-        var mesh=river.GetComponent<MeshFilter>().sharedMesh;
-        if(!surface||!state||!mesh){EditorGUILayout.HelpBox("请检查河面、求解器和河床，点击重置。",MessageType.Warning);return;}
-        using(new EditorGUILayout.HorizontalScope()){
-            Map(surface,0,"水面高度 · Y",mesh.bounds);Map(state,1,"Flow Map · XZ",mesh.bounds);Map(state,2,"Foam Map · R",mesh.bounds);
-        }
-        opt.down=EditorGUILayout.Popup("贴图分辨率",opt.down,new[]{$"原始  {state.width} × {state.height}",$"1/2  {state.width/2} × {state.height/2}",$"1/4  {state.width/4} × {state.height/4}"});
+        var mesh=valid?river.GetComponent<MeshFilter>().sharedMesh:null;
+        bool ready=valid&&Ready(surface)&&Ready(state)&&mesh;
+        if(ready){
+            using(new EditorGUILayout.HorizontalScope()){
+                Map(surface,0,"水面高度 · Y",mesh.bounds);Map(state,1,"Flow Map · XZ",mesh.bounds);Map(state,2,"Foam Map · R",mesh.bounds);
+            }
+        }else if(valid)EditorGUILayout.HelpBox(mesh?"模拟贴图未就绪，请点击重置。":"缺少河面 Mesh。",MessageType.Warning);
+        int w=ready?state.width:0,h=ready?state.height:0;
+        using(new EditorGUI.DisabledScope(!ready))
+            opt.down=EditorGUILayout.Popup("贴图分辨率",opt.down,ready?new[]{$"原始  {w} × {h}",$"1/2  {w/2} × {h/2}",$"1/4  {w/4} × {h/4}"}:new[]{"原始","1/2","1/4"});
         Header("导出内容");
         opt.meshType=Format(ref opt.mesh,"水面 Mesh",opt.meshType,"Unity Asset","OBJ","Asset + OBJ");
         opt.png=Format(ref opt.flow,"Flow Map  ·  RG 流速 / B 深度",opt.png?1:0,"EXR","PNG")==1;
@@ -345,11 +428,12 @@ public sealed class RiverBakerWindow : EditorWindow {
         using(new EditorGUILayout.HorizontalScope()){
             using(new EditorGUI.DisabledScope(string.IsNullOrEmpty(lastFolder)))
                 if(GUILayout.Button("定位资产",GUILayout.Height(30)))EditorGUIUtility.PingObject(AssetDatabase.LoadAssetAtPath<DefaultAsset>(lastFolder));
-            if(Blue("导出当前帧"))Guard(()=>{
-                EditorUtility.DisplayProgressBar("River Baker","读取同一模拟步并写入资产",.4f);
-                lastFolder=RiverAssets.Export(river,opt).TrimEnd('/');
-                status="已导出至 "+lastFolder;
-            });
+            using(new EditorGUI.DisabledScope(!ready))
+                if(Blue("导出当前帧"))Guard(()=>{
+                    EditorUtility.DisplayProgressBar("River Baker","读取同一模拟步并写入资产",.4f);
+                    lastFolder=RiverAssets.Export(river,opt).TrimEnd('/');
+                    status="已导出至 "+lastFolder;
+                });
         }
     }
     void Pause(){playing=false;if(Application.isPlaying)river.simulate=false;}

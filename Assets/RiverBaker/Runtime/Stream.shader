@@ -16,6 +16,9 @@ Properties {
  [Normal] _Noise("Water Normal Map",2D)="bump"{}
  _Ripple("Water Normal Strength",Range(0,3))=.3
  _White("Whitewater",Range(0,2))=1
+ _FoamFlowSpeed("Foam Flow Speed",Range(0,3))=.55
+ _FoamCycleDuration("Foam Cycle Duration (s)",Range(.2,6))=2.4
+ _FoamFlowSmoothing("Foam Flow Smoothing",Range(0,1))=.5
  _FoamTiling("Foam Tiling",Range(.05,4))=.55
  _FoamTex("Foam Texture (R)",2D)="gray"{}
  _FoamCutoff("Foam Cutoff",Range(0,1))=.43
@@ -48,11 +51,13 @@ SubShader{
  TEXTURECUBE(_Sky); SAMPLER(sampler_Sky);
  CBUFFER_START(UnityPerMaterial)
  float4 _Noise_ST, _FoamTex_ST;
+ float _FoamFlowSpeed,_FoamCycleDuration,_FoamFlowSmoothing;
  float _FoamTiling,_FoamCutoff,_FoamSoftness,_FoamNormalStrength,_FoamRoughness;
  float4 _Deep,_Absorb;float _IOR,_Bend,_Ripple,_White,_ContactFade,_Clarity,_Reflection,_SkyFill,_Glint,_Opacity,_Roughness,_RefractionDepth,_MaxDistortion;
  CBUFFER_END
  float _StreamTime;
  float4 _RiverExtent;
+ #include "Assets/RiverBaker/Runtime/RiverFoam.hlsl"
  struct V {float4 pos:SV_POSITION;float3 ws:TEXCOORD0;float2 uv:TEXCOORD1;};
  V vert(float3 p:POSITION,float2 uv:TEXCOORD0){
   // The fine solver pads the river bounds to whole 8x8 blocks.
@@ -134,14 +139,14 @@ SubShader{
   // Foam has separate UVs. Simulation depth and coverage stay in the original grid.
   // Scale both the position and its displacement in metres so tiling never changes drift speed.
   float2 repeats=_FoamTex_ST.xy*_FoamTiling;
-  float2 foamA=(p-flow*(a-.5))*repeats+_FoamTex_ST.zw;
-  float2 foamB=(p-flow*(b-.5))*repeats+_FoamTex_ST.zw+float2(.37,.61);
-
+  float2 foamA,foamB;
+  float foamBlend;
+  RiverFoamUV(p,i.uv,v,_StreamTime,repeats,foamA,foamB,foamBlend);
   float coarse=lerp(SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,foamA).r,
-                    SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,foamB).r,phase);
+                    SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,foamB).r,foamBlend);
   float2x2 fineBasis=float2x2(2.48,-1.86,1.86,2.48);
   float fine=lerp(SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,mul(fineBasis,foamA)).r,
-                  SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,mul(fineBasis,foamB)).r,phase);
+                  SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,mul(fineBasis,foamB)).r,foamBlend);
   float grain=(coarse-.5)*.63+(fine-.5)*.32;
   float amount=state.a*_White;
   float froth=smoothstep(.08,.62,amount*(1.+grain*2.5)+grain*.35)*smoothstep(.012,.06,f.w);
@@ -161,7 +166,7 @@ SubShader{
   grad*=rsqrt(1.+dot(grad,grad));
   float3 na=UnpackNormal(SAMPLE_TEXTURE2D(_FoamNormalMap,sampler_FoamNormalMap,foamA));
   float3 nb=UnpackNormal(SAMPLE_TEXTURE2D(_FoamNormalMap,sampler_FoamNormalMap,foamB));
-  float3 nt=lerp(na,nb,phase);
+  float3 nt=lerp(na,nb,foamBlend);
   float3 T=normalize(float3(1,slope.x,0));
   float3 B=cross(T,N);
   float2 xy=nt.xy*sign(repeats)/max(nt.z,.3);

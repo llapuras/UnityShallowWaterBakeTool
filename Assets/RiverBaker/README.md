@@ -21,5 +21,19 @@
 - **Flow Map** 默认线性 EXR，RG 是局部 XZ 速度，单位 m/s，B 为水深（米）。PNG 解码为 `(RG * 255 - 128) * 4 / 127`，深度为 `B * 8` 米，超过范围会截断。
 - **Foam Map** 的 R 通道保存求解器浮沫量。材质灰度抠图、纹理流动和光照仍由着色器计算。
 - **Height Map** 为可选 EXR，R 是水面局部 Y（米）。世界变换、尺寸、时间、编码另存到同目录 JSON。
-- **独立渲染** 同时导出 Unity Mesh、Flow Map 和 Foam Map，勾选生成材质和 Prefab。放回原位置时禁用旧水面以免重叠。独立 Prefab 不含求解器，波形与浮沫分布固定，法线和浮沫纹理沿流速动画。将材质 Animation speed 设为 0 可固定在捕获相位。迁移静态水面时须保留材质、网格和引用纹理，另带上 Assets/RiverBaker/BakedStream.shader 和 Assets/RiverBaker/Runtime/RiverRefraction.hlsl。
+- **独立渲染** 同时导出 Unity Mesh、Flow Map 和 Foam Map，勾选生成材质和 Prefab。放回原位置时禁用旧水面以免重叠。独立 Prefab 不含求解器，波形与浮沫分布固定，法线和浮沫纹理沿流速动画。将材质 Animation speed 设为 0 可固定在捕获相位。迁移静态水面时须保留材质、网格和引用纹理，另带上 Assets/RiverBaker/BakedStream.shader 和 Runtime 下的 RiverRefraction.hlsl、RiverFoam.hlsl，保持原路径。
 
+
+## 浮沫动画
+
+实时材质与预烘焙材质使用同一套浮沫参数。导出 Prefab 时会复制这三项设置。
+
+| 参数 | 默认 | 作用 |
+| --- | ---: | --- |
+| Foam Flow Speed | 0.55 | 浮沫纹理与浮沫法线的漂移倍率。1 对应原来的单层漂移速度。0 固定纹理，模拟浮沫量仍会变化。 |
+| Foam Cycle Duration (s) | 2.4 | 两层纹理完成一次循环所用的材质动画秒数。延长周期可减少切换频率，单层漂移速度保持不变。 |
+| Foam Flow Smoothing | 0.5 | 对浮沫使用的局部流速做空间平滑，0 关闭邻域采样。 |
+
+实时模式的材质时间仍跟随 Flow Speed 和 Surface Speed。两条示例河的倍率分别为 2.5 和 1.6，正常帧率下默认周期约为 0.6 秒。预烘焙模式跟随 Animation speed。以上三个参数不会改写求解器状态、主水面法线或导出的原始贴图。
+
+退出 Play 后，单帧导出页会重新连接编辑模式的河流。要保存运行中的特定水面，请在退出 Play 前导出。窗口会保留导出选项，运行时的模拟帧不会跨模式保留。

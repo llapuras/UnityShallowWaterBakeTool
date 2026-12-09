@@ -50,6 +50,11 @@ namespace StoneRun.EditorTools {
                 Debug.Log("RIVER_INTERACTION_PASS");
                 r.Step(90);
                 Require(r.CompletedTicks==90,"Simulation did not advance");
+                var liveMaterial=new Material(path.water);
+                liveMaterial.SetFloat("_FoamFlowSpeed",.72f);
+                liveMaterial.SetFloat("_FoamCycleDuration",1.9f);
+                liveMaterial.SetFloat("_FoamFlowSmoothing",.32f);
+                r.GetComponent<MeshRenderer>().sharedMaterial=liveMaterial;
                 var dir=RiverAssets.Export(r,new RiverAssets.Options{height=true,folder=path.folder});
                 foreach(string suffix in new[]{".asset",".obj","_Flow.exr","_Foam.png","_Height.exr",".mat",".prefab",".json"})
                     Require(Directory.GetFiles(dir,"*"+suffix).Length==1,"Missing "+suffix);
@@ -58,6 +63,9 @@ namespace StoneRun.EditorTools {
                 Require(prefab&&!prefab.GetComponent<StoneRunRiver>(),"Prefab has solver");
                 var mat=prefab.GetComponent<MeshRenderer>().sharedMaterial;
                 Require(mat.GetTexture("_BakedFlow")&&mat.GetTexture("_BakedFoam")&&!ShaderUtil.ShaderHasError(mat.shader),"Baked shader failed");
+                foreach(var key in new[]{"_FoamFlowSpeed","_FoamCycleDuration","_FoamFlowSmoothing"})
+                    Require(mat.HasProperty(key)&&Mathf.Approximately(mat.GetFloat(key),liveMaterial.GetFloat(key)),"Baked foam mismatch "+key);
+                Debug.Log("FOAM_EXPORT_PASS");
                 var v=prefab.GetComponent<MeshFilter>().sharedMesh.vertices;
                 Require(v.Length>0&&v.All(p=>!float.IsNaN(p.y)&&!float.IsInfinity(p.y)),"Invalid surface");
                 Debug.Log($"RIVER_CHECK_PASS  ticks={r.CompletedTicks} grid={r.bed.width}x{r.bed.height} vertices={v.Length}");
