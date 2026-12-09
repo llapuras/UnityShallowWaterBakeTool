@@ -6,7 +6,7 @@
 
 ## Demo关卡
 
-用 Unity Hub 打开项目根目录，建议使用 Unity 2022.3.34f1c1、URP 14.0.11 和支持 Compute Shader 的显卡。两个示例都可以直接运行，无需安装 Houdini。
+用 Unity Hub 打开项目根目录，建议使用 Unity 2022.3.34f1c1、URP 14.0.11 和支持 Compute Shader 的显卡。两个示例都可以直接运行。
 
 - [StoneRun](Assets/River/StoneRun/StoneRun.unity) · 岩石密布的小溪，适合近看水流分叉和泡沫，建议从这里开始。
 - [LongBend](Assets/River/LongBend/LongBend.unity) · 多弯道的长河，适合观察水流经过连续弯道时的变化。
