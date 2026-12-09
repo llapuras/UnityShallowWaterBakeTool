@@ -11,6 +11,18 @@
 
 [操作手册与贴图通道](Assets/RiverBaker/README.md) · [第三方声明](Assets/RiverBaker/ThirdPartyNotices.md)
 
+## 实时交互
+
+烘焙后进入 Play 模式，使用屏幕左上角按钮或数字键切换。请确保场景有 MainCamera，或在水面组件的 View 中指定相机。
+
+| 模式 | 操作 |
+| --- | --- |
+| 1 · Pointer | 鼠标左键点水，拖动制造扰动 |
+| 2 · Ball | 第三人称跟随，WASD 移动，R / F 升降，空格跳跃 |
+| 3 · Drift | 顺流漂移，保留手动控制与跳跃 |
+
+鼠标右键旋转，中键平移，滚轮缩放，Home 重置视角。使用 Unity 旧版 Input Manager 或 Both。交互依赖实时求解器，单帧导出的静态 Prefab 只播放材质动画。
+
 ## 迁移
 
 将整个 `Assets/RiverBaker` 及其 .meta 文件复制到 URP 工程，保持目录不变。在 URP 设置中开启 **Depth Texture** 和 **Opaque Texture**。仓库的 `Assets/Settings` 是本工程的渲染配置，迁移时可沿用目标工程的配置。若已安装旧版 StoneRun 或 RiverBaker，请先处理同名脚本和着色器。

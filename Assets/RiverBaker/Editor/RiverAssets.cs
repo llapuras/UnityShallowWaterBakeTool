@@ -54,6 +54,8 @@ public static class RiverAssets {
         r.transform.SetPositionAndRotation(geo.origin,geo.rotation);r.transform.localScale=Vector3.one;
         mf.sharedMesh=mesh;mr.sharedMaterial=path.water;mr.shadowCastingMode=ShadowCastingMode.Off;
         r.solver=solver;r.bed=bed;r.shapedBed=true;r.riverExtent=geo.extent;
+        if(!r.view)r.view=Camera.main;
+        if(!r.ballShader)r.ballShader=Shader.Find("Universal Render Pipeline/Lit");
         r.ResetStream();EditorUtility.SetDirty(r);SceneView.RepaintAll();
         return r;
     }

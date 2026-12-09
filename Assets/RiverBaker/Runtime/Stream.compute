@@ -12,6 +12,9 @@ SamplerState sampler_Read;
 RWTexture2D<float4> _Write;
 float4 _Size; // width, height, dx, dt
 float _Supply, _Friction, _FoamGain, _Decay;
+float4 _Splash;
+float4 _Ball; // local x,z and velocity
+float _Radius, _PushStrength, _PointerRadius;
 static const float g=9.81;
 int2 bounded(int2 p){return clamp(p,0,int2(_Size.xy)-1);}
 float2 uv(int2 p){return (p+.5)/_Size.xy;}
@@ -57,13 +60,28 @@ void AdvanceCell(int2 p){
   h=max(h,bed.y*_Supply);
   v.y=lerp(v.y,1.45*_Supply,saturate(bed.y*dt*13));
  }
+ float2 pos=(uv(p)-.5)*_Size.xy*dx;
+ float2 offset=pos-_Splash.xy;
+ float radius=max(_PointerRadius,.001);
+ float footprint=1.-smoothstep(.55*radius,radius,length(offset));
+ v+=offset*_Splash.z*(.48/radius)*exp(-dot(offset,offset)*3.92/(radius*radius))*footprint*dt*smoothstep(.01,.1,h);
+ float bow=0;
+ if(_Radius>0){
+  float2 rel=pos-_Ball.xy;
+  float r=length(rel);
+  float2 normal=rel/max(.001,r);
+  float influence=_PushStrength*(1-smoothstep(_Radius*.39,_Radius,r))*smoothstep(.01,.09,h);
+  float approach=max(0,dot(_Ball.zw-v,normal));
+  v+=dt*influence*(normal*approach*47+(_Ball.zw-v)*12);
+  bow=influence*min(4.,approach);
+ }
  v*=min(1.,3.9/max(.001,length(v)))*smoothstep(.001,.015,h);
  float curl=abs(e.y-w.y-n.x+s.x)*.5/dx;
  float compression=max(0,w.x-e.x+s.y-n.y)*.5/dx;
  float source=(smoothstep(1.4,7.5,curl)*.56+smoothstep(.6,4.,compression))*
               smoothstep(.52,1.55,length(v))*smoothstep(.025,.13,h);
  float old=_Read.SampleLevel(sampler_Read,uv(p)-v*dt/(dx*_Size.xy),0).a;
- float foam=saturate(old*exp(-dt*_Decay)+dt*source*_FoamGain)*smoothstep(.006,.025,h);
+ float foam=saturate(old*exp(-dt*_Decay)+dt*(source+bow*.51)*_FoamGain)*smoothstep(.006,.025,h);
  _Write[p]=float4(h,v,foam);
 }
 [numthreads(8,8,1)]
@@ -103,6 +121,6 @@ void Surface(uint3 id:SV_DispatchThreadID){
  float y=_Level[p];
  float l=_Level[bounded(p-int2(1,0))],r=_Level[bounded(p+int2(1,0))];
  float b=_Level[bounded(p-int2(0,1))],t=_Level[bounded(p+int2(0,1))];
- // Pack surface level, velocity and depth.
+ // Return local velocity with the height in the same asynchronous ball sample.
  _Write[p]=float4((4*y+l+r+b+t)*.125,_Read[p].yz,_Read[p].x);
 }
