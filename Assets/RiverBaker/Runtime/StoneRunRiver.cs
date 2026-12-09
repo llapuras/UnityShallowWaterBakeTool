@@ -59,9 +59,22 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         };
         rt.Create(); return rt;
     }
+    // The comparison child is a standalone baked prefab. In the same session
+    // keep the simulation buffers resident so returning to live never rewinds.
+    [HideInInspector] public GameObject comparisonSurface;
+    public bool ShowingBake=>comparisonSurface && comparisonSurface.activeSelf &&
+        comparisonSurface.transform.parent==transform;
+    bool comparisonApplied;
+    public void SyncComparison(){
+        comparisonApplied=ShowingBake;
+        GetComponent<MeshRenderer>().forceRenderingOff=comparisonApplied;
+        if(ballObject)ballObject.SetActive(!comparisonApplied && ballMode);
+        dragging=false;
+        if(!comparisonApplied && isActiveAndEnabled && (!read||!read.IsCreated()))ResetStream();
+    }
     void OnEnable(){
         if(Application.isPlaying && !view)view=Camera.main;
-        ResetStream();
+        SyncComparison();
     }
     void OnDisable(){DisposeBall();Release();}
     void Release(){
@@ -74,7 +87,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
     [ContextMenu("Reset Stream")]
     public void ResetStream(){
         Release();
-        if(!solver || !bed || !SystemInfo.supportsComputeShaders)return;
+        if(ShowingBake || !solver || !bed || !SystemInfo.supportsComputeShaders)return;
         init=solver.FindKernel("Initialize");advance=solver.FindKernel("Advance");finish=solver.FindKernel("Surface");
         read=Allocate("Stream state A");write=Allocate("Stream state B");surface=Allocate("Stream surface");
         extend=solver.FindKernel("Extend");
@@ -114,7 +127,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         }else solver.Dispatch(k,bed.width/8,bed.height/8,1);
     }
     public void Step(int ticks){
-        if(!read)return;
+        if(comparisonApplied || !read)return;
         Bind();
         // Use solver time, independent of render FPS and the texture animation clock.
         float amplitude=Mathf.Clamp01(supplySineStrength);
@@ -220,7 +233,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
     }
 
     void LateUpdate(){
-        if(!Application.isPlaying || !view)return;
+        if(comparisonApplied || !Application.isPlaying || !view)return;
         SetViewMode();
         bool mouseEnabled=cameraControls && Application.isFocused;
         if(mouseEnabled && Input.GetKeyDown(KeyCode.Home)){
@@ -253,7 +266,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
     bool awaitingHeight,uiPress;
     Rect Panel=>new Rect(14,14,336,46);
     void OnGUI(){
-        if(!Application.isPlaying)return;
+        if(comparisonApplied || !Application.isPlaying)return;
         var old=GUI.backgroundColor;
         GUI.Box(Panel,GUIContent.none);
         GUI.backgroundColor=ballMode?Color.white:new Color(.31f,.92f,.94f);
@@ -360,7 +373,8 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         return (Input.GetKey(plus)?1:0)-(Input.GetKey(minus)?1:0);
     }
     void Update(){
-        if(!Application.isPlaying || !read)return;
+        if(ShowingBake!=comparisonApplied)SyncComparison();
+        if(comparisonApplied || !Application.isPlaying || !read)return;
         if(Input.GetKeyDown(KeyCode.Alpha1))SelectMode(1);
         if(Input.GetKeyDown(KeyCode.Alpha2))SelectMode(2);
         if(Input.GetKeyDown(KeyCode.Alpha3))SelectMode(3);
@@ -388,7 +402,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
 
     // Keep the CFL-safe step fixed. Limit backlog on hitches, preserving fractional ticks.
     public void AdvanceTime(float seconds){
-        if(!simulate || !read || seconds<=0)return;
+        if(comparisonApplied || !simulate || !read || seconds<=0)return;
         float rate=Mathf.Clamp(flowSpeed,.25f,4f);
         int budget=autoTickBudget ? Mathf.CeilToInt(TickRate*rate/24f) : Mathf.Clamp(maxTicks,1,64);
         tickRemainder+=(double)seconds*TickRate*rate;

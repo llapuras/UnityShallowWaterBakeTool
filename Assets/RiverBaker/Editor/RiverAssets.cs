@@ -28,6 +28,7 @@ public static class RiverAssets {
     }
     public static StoneRunRiver Bake(RiverPath path){
         if(Application.isPlaying)throw new Exception("请在编辑模式烘焙河床。");
+        if(path.output&&path.output.ShowingBake)throw new Exception("请先切回实时模拟，再重新烘焙河床。");
         if(path.output&&path.output.transform.parent!=path.transform)throw new Exception("河道输出须为当前曲线的子节点。");
         if((path.transform.lossyScale-Vector3.one).sqrMagnitude>.00001f)throw new Exception("请将曲线的世界缩放设为 (1, 1, 1)，以保证模拟单位为米。");
         var geo=new RiverGeometry(path);
@@ -136,10 +137,14 @@ public static class RiverAssets {
         public string folder="Assets/RiverBakes",prefix="";
     }
     [Serializable] public class Metadata {
+        public string bedGuid;
         public string name,flow,foam="R = foam mask, linear",height="R = local Y in metres",uv="UV2 or local XZ / extent + 0.5";
         public long ticks;public double seconds;public float phase;public Vector2 extent;public Vector3 position,scale;public Quaternion rotation;public int width,heightPixels;
     }
-    public static string Export(StoneRunRiver r,Options opt){
+    public static string Export(StoneRunRiver r,Options opt)=>Export(r,opt,out _);
+    public static string Export(StoneRunRiver r,Options opt,out GameObject bakedPrefab){
+        bakedPrefab=null;
+        if(r.ShowingBake)throw new Exception("请切回实时模拟后再导出。");
         if(!opt.mesh&&!opt.flow&&!opt.foam&&!opt.height)throw new Exception("请至少勾选一项。");
         var fields=Fields(r,out var surface,out var state);
         var size=fields.GetVector("_RiverExtent");var extent=new Vector2(size.x,size.y);
@@ -212,10 +217,11 @@ public static class RiverAssets {
                 try{
                     go.transform.SetPositionAndRotation(r.transform.position,r.transform.rotation);go.transform.localScale=r.transform.lossyScale;
                     go.AddComponent<MeshFilter>().sharedMesh=sheet;var mr=go.AddComponent<MeshRenderer>();mr.sharedMaterial=mat;mr.shadowCastingMode=ShadowCastingMode.Off;
-                    if(!PrefabUtility.SaveAsPrefabAsset(go,basePath+".prefab"))throw new Exception("Prefab 保存失败。");
+                    bakedPrefab=PrefabUtility.SaveAsPrefabAsset(go,basePath+".prefab");
+                    if(!bakedPrefab)throw new Exception("Prefab 保存失败。");
                 }finally{Object.DestroyImmediate(go);}
             }
-            var meta=new Metadata{name=r.name,extent=extent,position=r.transform.position,rotation=r.transform.rotation,scale=r.transform.lossyScale,
+            var meta=new Metadata{bedGuid=AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(r.bed)),name=r.name,extent=extent,position=r.transform.position,rotation=r.transform.rotation,scale=r.transform.lossyScale,
                 width=w,heightPixels=h,ticks=(long)tick,seconds=tick/360.0,phase=phase,
                 flow=opt.png?"RG = (local XZ m/s * 31.75 + 128) / 255, B = depth / 8":"RG = local XZ m/s, B = depth in metres"};
             File.WriteAllText(basePath+".json",JsonUtility.ToJson(meta,true));AssetDatabase.ImportAsset(basePath+".json");

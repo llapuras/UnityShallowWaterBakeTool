@@ -66,6 +66,17 @@ namespace StoneRun.EditorTools {
                 foreach(var key in new[]{"_FoamFlowSpeed","_FoamCycleDuration","_FoamFlowSmoothing"})
                     Require(mat.HasProperty(key)&&Mathf.Approximately(mat.GetFloat(key),liveMaterial.GetFloat(key)),"Baked foam mismatch "+key);
                 Debug.Log("FOAM_EXPORT_PASS");
+                var renderer=r.GetComponent<MeshRenderer>();
+                RiverComparison.Switch(r,prefab,false);
+                var child=r.comparisonSurface;
+                Require(child&&!child.activeSelf,"Inactive comparison instance");
+                RiverComparison.Switch(r,prefab,true);
+                r.Step(15);
+                Require(r.ShowingBake&&renderer.forceRenderingOff&&r.CompletedTicks==90,"Pause live simulation");
+                Require(child==r.comparisonSurface&&child.transform.localToWorldMatrix==r.transform.localToWorldMatrix,"Comparison alignment");
+                RiverComparison.Switch(r,null,false);
+                Require(!renderer.forceRenderingOff&&!child.activeSelf&&!r.ShowingBake,"Return to live water");
+                Debug.Log("RIVER_COMPARISON_PASS");
                 var sizing=new RiverAssets.Options{resolution=RiverAssets.MapResolution.AutoPOT};
                 Require(sizing.MapSize(1232,3688)==new Vector2Int(1024,4096),"POT size");
                 sizing.down=1;

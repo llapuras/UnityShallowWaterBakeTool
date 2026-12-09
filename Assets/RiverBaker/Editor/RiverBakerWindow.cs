@@ -9,6 +9,10 @@ public sealed class RiverBakerWindow : EditorWindow {
     [SerializeField] RiverPath path;
     [SerializeField] StoneRunRiver river;
     [SerializeField] int tab,index;
+    [SerializeField] bool autoInstance=true;
+    [SerializeField] GameObject bakePrefab;
+    [SerializeField] StoneRunRiver bakeOwner;
+    [NonSerialized] bool checkedBake;
     [SerializeField] string editRiverId,editPathId;
     [System.NonSerialized] int rebindTicks;
     [System.NonSerialized] bool restoreEditTarget;
@@ -89,7 +93,7 @@ public sealed class RiverBakerWindow : EditorWindow {
             river=InScene(candidate)?candidate:null;
         }
         if(tab==1&&!InScene(river)&&rebindTicks>0)return;
-        if(Enabled(river)&&river.bed&&river.solver&&SystemInfo.supportsComputeShaders){
+        if(Enabled(river)&&!river.ShowingBake&&river.bed&&river.solver&&SystemInfo.supportsComputeShaders){
             var block=new MaterialPropertyBlock();
             river.GetComponent<MeshRenderer>().GetPropertyBlock(block);
             if(!Ready(block.GetTexture("_State"))||!Ready(block.GetTexture("_Surface"))){
@@ -101,15 +105,17 @@ public sealed class RiverBakerWindow : EditorWindow {
     }
     Texture2D boundBed;
     void UndoChange(){
+        if(Enabled(river))river.SyncComparison();
+        checkedBake=false;
         if(path&&path.output&&path.output.bed!=boundBed)path.output.ResetStream();
         Refresh();
     }
     void PickSelection(){
         var go=Selection.activeGameObject;
         var selected=go?go.GetComponentInParent<RiverPath>():null;
-        var water=go?go.GetComponent<StoneRunRiver>():null;
-        if(selected){path=selected;river=selected.output;}
-        else if(water){river=water;tab=1;}
+        var water=go?go.GetComponentInParent<StoneRunRiver>():null;
+        if(water){river=water;path=selected;tab=1;}
+        else if(selected){path=selected;river=selected.output;}
         else if(!river){river=FindObjectOfType<StoneRunRiver>();if(river)tab=1;}
     }
     void Tick(){
@@ -117,7 +123,7 @@ public sealed class RiverBakerWindow : EditorWindow {
             --rebindTicks;Rebind();
         }
         if(path&&lastTransform!=path.transform.localToWorldMatrix)Refresh();
-        if(playing && Enabled(river) && !Application.isPlaying){
+        if(playing && Enabled(river) && !river.ShowingBake && !Application.isPlaying){
             double now=EditorApplication.timeSinceStartup;
             if(now-previous>=1.0/30){
                 bool simulate=river.simulate;
@@ -395,11 +401,78 @@ public sealed class RiverBakerWindow : EditorWindow {
             EditorGUILayout.HelpBox("大尺寸贴图会占用较多内存，导出时编辑器可能短暂停顿。",MessageType.Warning);
         return true;
     }
+    void ExportFrame(bool switchNow){
+        EditorUtility.DisplayProgressBar("River Baker","读取同一模拟步并写入资产",.4f);
+        lastFolder=RiverAssets.Export(river,opt,out var exported).TrimEnd('/');
+        status="已导出至 "+lastFolder;
+        if(!exported)return;
+        bakeOwner=river;bakePrefab=exported;checkedBake=true;scroll=Vector2.zero;
+        if(autoInstance||switchNow)RiverComparison.Switch(river,exported,switchNow);
+    }
+    void Comparison(){
+        if(!InScene(river))return;
+        if(!checkedBake||bakeOwner!=river){
+            if(bakeOwner!=river)bakePrefab=null;
+            bakeOwner=river;checkedBake=true;
+            var linked=RiverComparison.Linked(river);
+            if(linked)bakePrefab=linked;
+            if(!bakePrefab)bakePrefab=RiverComparison.Latest(river,opt.folder);
+        }
+        Header("烘焙效果对比");
+        bool baked=river.ShowingBake;
+        using(new EditorGUILayout.HorizontalScope()){
+            var next=(GameObject)EditorGUILayout.ObjectField("烘焙 Prefab",bakePrefab,typeof(GameObject),false);
+            if(GUILayout.Button("查找最新",GUILayout.Width(80))){
+                var latest=RiverComparison.Latest(river,opt.folder);
+                if(latest)next=latest;
+                else status="输出目录中未找到匹配当前河流的 Prefab。";
+            }
+            if(next!=bakePrefab)Guard(()=>{
+                if(next&&!RiverComparison.IsBake(next))throw new Exception("请拖入 River Baker 导出的烘焙 Prefab。");
+                if(baked)RiverComparison.Switch(river,next,next!=null);
+                bakePrefab=next;
+            });
+        }
+        bool canExport=opt.prefab&&opt.mesh&&opt.meshType!=1&&opt.flow&&opt.foam;
+        using(new EditorGUI.DisabledScope(!Enabled(river))){
+            int current=river.ShowingBake?1:0;
+            int choice=GUILayout.Toolbar(current,new[]{"实时模拟",bakePrefab?"烘焙模式":"烘焙并切换"},GUILayout.Height(28));
+            if(choice!=current)Guard(()=>{
+                if(choice==0)RiverComparison.Switch(river,null,false);
+                else if(bakePrefab)RiverComparison.Switch(river,bakePrefab,true);
+                else if(canExport)ExportFrame(true);
+                else throw new Exception("请勾选 Unity Mesh、Flow Map、Foam Map 和生成 Prefab，或指定已有烘焙 Prefab。");
+                previous=EditorApplication.timeSinceStartup;
+                SceneView.RepaintAll();
+            });
+        }
+        autoInstance=EditorGUILayout.ToggleLeft("导出后自动创建对比实例，跟随原水面 Transform",autoInstance);
+        if(river.ShowingBake)
+            EditorGUILayout.HelpBox("正在显示烘焙水面。实时求解和小球交互已暂停，切回实时模拟可继续。",MessageType.Info);
+        else if(!bakePrefab)
+            EditorGUILayout.HelpBox("可拖入已有烘焙 Prefab，或按下「烘焙并切换」直接导出当前帧。",MessageType.None);
+    }
     void Capture(){
         using(new EditorGUILayout.HorizontalScope()){
             var next=(StoneRunRiver)EditorGUILayout.ObjectField("目标河流",river,typeof(StoneRunRiver),true);
-            if(GUILayout.Button("用选中项",GUILayout.Width(80))&&Selection.activeGameObject)next=Selection.activeGameObject.GetComponentInChildren<StoneRunRiver>();
+            if(GUILayout.Button("用选中项",GUILayout.Width(80))&&Selection.activeGameObject)next=Selection.activeGameObject.GetComponentInParent<StoneRunRiver>()??Selection.activeGameObject.GetComponentInChildren<StoneRunRiver>();
             if(next!=river){river=next;playing=false;status="";restoreEditTarget=false;editRiverId="";if(river)QueueRebind(false);}
+        }
+        Comparison();
+        if(InScene(river)&&river.ShowingBake){
+            Preview();
+            var renderer=river.comparisonSurface.GetComponent<MeshRenderer>();
+            var mat=renderer?renderer.sharedMaterial:null;
+            if(mat&&mat.HasProperty("_BakedFlow")){
+                Header("当前烘焙资产");
+                EditorGUILayout.ObjectField("水面材质",mat,typeof(Material),false);
+                var flow=mat.GetTexture("_BakedFlow");
+                EditorGUILayout.ObjectField("Flow Map",flow,typeof(Texture),false);
+                EditorGUILayout.ObjectField("Foam Map",mat.GetTexture("_BakedFoam"),typeof(Texture),false);
+                if(flow)EditorGUILayout.LabelField("贴图分辨率",$"{flow.width} × {flow.height}");
+            }
+            if(bakePrefab&&GUILayout.Button("定位烘焙 Prefab"))EditorGUIUtility.PingObject(bakePrefab);
+            return;
         }
         string issue=!InScene(river)?"请指定场景中的河流。":
             !river.gameObject.activeInHierarchy?"目标物体或父物体未激活。":
@@ -457,11 +530,7 @@ public sealed class RiverBakerWindow : EditorWindow {
             using(new EditorGUI.DisabledScope(string.IsNullOrEmpty(lastFolder)))
                 if(GUILayout.Button("定位资产",GUILayout.Height(30)))EditorGUIUtility.PingObject(AssetDatabase.LoadAssetAtPath<DefaultAsset>(lastFolder));
             using(new EditorGUI.DisabledScope(!ready||(opt.HasMaps&&!sizeValid)||(!opt.HasMaps&&!opt.mesh)))
-                if(Blue("导出当前帧"))Guard(()=>{
-                    EditorUtility.DisplayProgressBar("River Baker","读取同一模拟步并写入资产",.4f);
-                    lastFolder=RiverAssets.Export(river,opt).TrimEnd('/');
-                    status="已导出至 "+lastFolder;
-                });
+                if(Blue("导出当前帧"))Guard(()=>ExportFrame(false));
         }
     }
     void Pause(){playing=false;if(Application.isPlaying)river.simulate=false;}
