@@ -1,0 +1,28 @@
+# UnityShallowWaterBakeTool
+
+在 Unity 场景中绘制河道曲线，采样地形和碰撞体，运行 GPU 浅水模拟，再把指定模拟步保存成可独立渲染的水面。
+
+## 开始使用
+
+1. 在 Unity Hub 添加仓库根目录。开发环境为 Unity 2022.3.34f1c1、URP 14.0.11，需要支持 Compute Shader 的显卡。
+2. 打开空场景或自己的场景，从 **Tools → River Baker → 河道烘焙** 选择「新建」。
+3. 在 Scene 中从上游到下游点出河道。空场景可关闭「落点贴合场景」，用默认水深测试。按 Esc 结束绘制。
+4. 点「烘焙河床与水面」，再到「单帧导出」播放、暂停和导出。场景中没有不透明背景时，建议在水面下方放一块平面来观察折射效果。
+
+[操作手册与贴图通道](Assets/RiverBaker/README.md) · [第三方声明](Assets/RiverBaker/ThirdPartyNotices.md)
+
+## 迁移
+
+将整个 `Assets/RiverBaker` 及其 .meta 文件复制到 URP 工程，保持目录不变。在 URP 设置中开启 **Depth Texture** 和 **Opaque Texture**。仓库的 `Assets/Settings` 是本工程的渲染配置，迁移时可沿用目标工程的配置。若已安装旧版 StoneRun 或 RiverBaker，请先处理同名脚本和着色器。
+
+默认输出 `Assets/RiverBakes` 已加入 Git 忽略清单。需要随场景提交烘焙结果时，请改用受版本控制的输出目录，或调整 .gitignore。
+
+## 批处理检查
+
+在工程关闭时运行下列命令。将 Unity.exe 替换为编辑器路径，在仓库根目录执行。
+
+```powershell
+Unity.exe -batchmode -force-d3d11 -projectPath "$PWD" -executeMethod StoneRun.EditorTools.RiverBakeCheck.Run -logFile check.log
+```
+
+检查会新建临时场景、生成河道、运行 90 步并导出资产，成功时日志包含 `RIVER_CHECK_PASS`。生成物放在 `Assets/RiverBakes/Checks`。

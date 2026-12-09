@@ -1,0 +1,51 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace StoneRun.EditorTools {
+    // Command-line smoke check. Run only in a disposable, unsaved batch scene.
+    public static class RiverBakeCheck {
+        static void Require(bool ok,string message) {
+            if(!ok) throw new InvalidOperationException(message);
+        }
+        public static void Run() {
+            if(!Application.isBatchMode) throw new InvalidOperationException("Batch mode only");
+            try {
+                EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects,NewSceneMode.Single);
+                Require(GraphicsSettings.currentRenderPipeline,"URP is missing");
+                var window=ScriptableObject.CreateInstance<RiverBakerWindow>();
+                UnityEngine.Object.DestroyImmediate(window);
+                var path=new GameObject("BakeCheck").AddComponent<RiverPath>();
+                path.folder="Assets/RiverBakes/Checks";
+                path.water=AssetDatabase.LoadAssetAtPath<Material>("Assets/RiverBaker/Materials/RiverWater.mat");
+                Require(path.water && !ShaderUtil.ShaderHasError(path.water.shader),"Water shader failed");
+                foreach(string slot in new[]{"_FoamTex","_FoamNormalMap","_Noise","_Sky"})
+                    Require(path.water.GetTexture(slot),"Missing "+slot);
+                path.points.Add(new RiverPath.Knot(new Vector3(0,1,-5),4));
+                path.points.Add(new RiverPath.Knot(new Vector3(1,.8f,0),5));
+                path.points.Add(new RiverPath.Knot(new Vector3(0,.6f,5),4));
+                var stone=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                stone.transform.position=new Vector3(1,.8f,0);
+                var r=RiverAssets.Bake(path);
+                r.Step(90);
+                Require(r.CompletedTicks==90,"Simulation did not advance");
+                var dir=RiverAssets.Export(r,new RiverAssets.Options{height=true,folder=path.folder});
+                foreach(string suffix in new[]{".asset",".obj","_Flow.exr","_Foam.png","_Height.exr",".mat",".prefab",".json"})
+                    Require(Directory.GetFiles(dir,"*"+suffix).Length==1,"Missing "+suffix);
+                var file=Directory.GetFiles(dir,"*.prefab").Single().Replace('\\','/');
+                var prefab=AssetDatabase.LoadAssetAtPath<GameObject>(file);
+                Require(prefab&&!prefab.GetComponent<StoneRunRiver>(),"Prefab has solver");
+                var mat=prefab.GetComponent<MeshRenderer>().sharedMaterial;
+                Require(mat.GetTexture("_BakedFlow")&&mat.GetTexture("_BakedFoam")&&!ShaderUtil.ShaderHasError(mat.shader),"Baked shader failed");
+                var v=prefab.GetComponent<MeshFilter>().sharedMesh.vertices;
+                Require(v.Length>0&&v.All(p=>!float.IsNaN(p.y)&&!float.IsInfinity(p.y)),"Invalid surface");
+                Debug.Log($"RIVER_CHECK_PASS  ticks={r.CompletedTicks} grid={r.bed.width}x{r.bed.height} vertices={v.Length}");
+                EditorApplication.Exit(0);
+            }catch(Exception e){Debug.LogException(e);EditorApplication.Exit(1);}
+        }
+    }
+}
