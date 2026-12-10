@@ -1,5 +1,7 @@
 # River Baker · Unity 浅水方程烘焙工具
 
+[English](README.en.md)
+
 ![Unity 中的 River Baker 工具与 StoneRun 河流场景](docs/river-baker.png)
 
 在 Unity 中画出河道，利用 GPU 模拟水流绕过岩石时的水面起伏和泡沫。可以将某一帧导出为独立水面，也可以把连续变化烘焙成循环动画，在场景中对比实时模拟和烘焙效果。
