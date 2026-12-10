@@ -6,6 +6,15 @@ namespace StoneRun {
 public sealed partial class StoneRunRiver : MonoBehaviour {
     public ComputeShader solver;
     public Texture2D bed;
+    // Optional dynamic collision supplied by a scene component. Keep the serialized bed immutable.
+    internal System.Action RefreshBed;
+    internal bool CapturingStone;
+    Texture2D movingBed;
+    Texture2D ActiveBed=>movingBed?movingBed:bed;
+    internal void UseBed(Texture2D map){
+        movingBed=map;
+        if(!DriftMode||!CapturingStone)route=null;
+    }
     public Camera view;
     [HideInInspector] public Shader ballShader;
     [Range(.35f,1.6f)] public float supply=1;
@@ -102,6 +111,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         Step(0);
     }
     void Bind(){
+        RefreshBed?.Invoke();
         solver.SetVector("_Size",new Vector4(bed.width,bed.height,Extent.x/bed.width,TickSeconds));
         solver.SetInt("_Shaped",shapedBed?1:0);
         if(riverTiles!=null){
@@ -119,7 +129,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         solver.SetFloat("_PointerRadius",ballMode ? .48f : pointerRadius);
     }
     void Run(int k,RenderTexture dest) {
-        if(k!=finish)solver.SetTexture(k,"_Bed",bed);
+        if(k!=finish)solver.SetTexture(k,"_Bed",ActiveBed);
         if(k!=init)solver.SetTexture(k,"_Read",read);
         solver.SetTexture(k,"_Write",dest);
         if(k==advance && riverTiles!=null){
@@ -153,7 +163,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         solver.SetInt("_First",first?1:0);
         solver.SetTexture(extend,"_Level",level);
         solver.SetTexture(extend,"_NextLevel",nextLevel);
-        solver.SetTexture(extend,"_Bed",bed);
+        solver.SetTexture(extend,"_Bed",ActiveBed);
         solver.SetTexture(extend,"_Read",read);
         solver.Dispatch(extend,bed.width/8,bed.height/8,1);
         var tmp=level;level=nextLevel;nextLevel=tmp;
@@ -162,6 +172,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         Run(finish,surface);
         props.SetTexture("_State",read);props.SetTexture("_Surface",surface);
         props.SetFloat("_StreamTime",elapsed);
+        props.SetFloat("_StreamRate",surfaceSpeed*flowSpeed);
         props.SetVector("_RiverExtent",new Vector4(Extent.x,Extent.y,shapedBed?1f:0f,0));
         GetComponent<MeshRenderer>().SetPropertyBlock(props);
     }
@@ -349,7 +360,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         if(!ballObject)CreateBall();
         ballObject.SetActive(true);
         float level=SystemInfo.supportsAsyncGPUReadback?sampledY:RestLevel(ballPos);
-        float floor=bed.isReadable?bed.GetPixelBilinear(.5f+ballPos.x/Extent.x,.5f+ballPos.y/Extent.y).r:-10f;
+        float floor=ActiveBed.isReadable?ActiveBed.GetPixelBilinear(.5f+ballPos.x/Extent.x,.5f+ballPos.y/Extent.y).r:-10f;
         float y=Mathf.Max(floor+ballRadius,level+ballRadius*.22f+altitude);
         altitude=Mathf.Max(altitude,Mathf.Min(0,floor+ballRadius*.78f-level));
         if(jumping){

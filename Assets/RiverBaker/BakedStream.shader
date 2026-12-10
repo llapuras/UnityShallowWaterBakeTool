@@ -6,6 +6,11 @@ Properties {
  _BakeSize("Grid XZ (m)",Vector)=(10,20,0,0)
  _Phase("Captured time",Float)=0
  _Speed("Animation speed",Float)=1.25
+ [HideInInspector] _RiverFrames("Water animation",2DArray)=""{}
+ [HideInInspector] _FrameInfo("Count, Duration, Foam, Flow",Vector)=(1,1,0,0)
+ _PlaybackSpeed("Baked playback speed",Range(0,6))=1
+ _PlaybackOffset("Baked offset (s)",Float)=0
+ [ToggleUI] _Interpolate("Blend baked frames",Float)=1
  _IOR("Index of refraction",Range(1,1.65))=1.333
  _Bend("Refraction strength",Range(0,1.6))=.67
  _RefractionDepth("Refraction Depth (m)",Range(0,1.25))=.12
@@ -18,9 +23,14 @@ Properties {
  _SkyFill("Sky Fill",Range(0,1))=0
  _Glint("Sun Glints",Range(0,1.5))=.32
  _Deep("Scattered light",Color)=(.055,.35,.34,1)
- _Absorb("Absorption per metre (RGB)",Vector)=(3.2,1.05,.76,0)
+ [HDR] _Absorb("Absorption per metre (RGB)",Color)=(3.2,1.05,.76,1)
  [Normal] _Noise("Water Normal Map",2D)="bump"{}
  _Ripple("Water Normal Strength",Range(0,3))=.3
+ _NormalFlowSpeed("Normal Flow Speed",Range(0,3))=1
+ _NormalCycleDuration("Normal Cycle Duration (s)",Range(.2,6))=3
+ _NormalFlowSmoothing("Normal Flow Smoothing",Range(0,1))=1
+ _StillWaterMotion("Still Water Motion (m)",Range(0,.12))=.035
+ _StillWaterLimit("Still Water Speed Limit (m/s)",Range(.01,1.5))=.45
  _White("Whitewater",Range(0,2))=1
  _FoamFlowSpeed("Foam Flow Speed",Range(0,3))=.55
  _FoamCycleDuration("Foam Cycle Duration (s)",Range(.2,6))=2.4
@@ -42,6 +52,7 @@ SubShader{
  Cull Off ZWrite Off Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
  HLSLPROGRAM
  #pragma target 4.5
+ #pragma shader_feature_local _RIVER_ANIMATED
  #pragma vertex vert
  #pragma fragment frag
  #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
@@ -55,13 +66,34 @@ SubShader{
  TEXTURE2D(_FoamTex); SAMPLER(sampler_FoamTex);
  TEXTURE2D(_FoamNormalMap); SAMPLER(sampler_FoamNormalMap);
  TEXTURECUBE(_Sky); SAMPLER(sampler_Sky);
+ float _RiverNormalView, _RiverNormalGain, _RiverNormalXYZ;
  CBUFFER_START(UnityPerMaterial)
  float4 _Noise_ST, _FoamTex_ST;
+ float _StillWaterMotion,_StillWaterLimit;
+ float _NormalFlowSpeed,_NormalCycleDuration,_NormalFlowSmoothing;
  float _FoamFlowSpeed,_FoamCycleDuration,_FoamFlowSmoothing;
  float _FoamTiling,_FoamCutoff,_FoamSoftness,_FoamNormalStrength,_FoamRoughness;
  float4 _Deep,_Absorb;float _IOR,_Bend,_Ripple,_White,_ContactFade,_Clarity,_Reflection,_SkyFill,_Glint,_Opacity,_Roughness,_RefractionDepth,_MaxDistortion;
  float4 _BakeSize; float _Phase,_Speed,_Encoded;
+ float4 _FrameInfo;
+ float _PlaybackSpeed,_PlaybackOffset,_Interpolate;
  CBUFFER_END
+
+ #if defined(_RIVER_ANIMATED)
+ TEXTURE2D_ARRAY(_RiverFrames); SAMPLER(sampler_RiverFrames);
+ float RiverRate(){return _Speed*_PlaybackSpeed;}
+ float RiverClock(){return _Time.y*_PlaybackSpeed+_PlaybackOffset;}
+ float4 RiverFrame(float2 uv){
+  float f=frac(RiverClock()/max(.001,_FrameInfo.y))*_FrameInfo.x;
+  float a=floor(f),b=a+1>=_FrameInfo.x?0:a+1;
+  float4 first=SAMPLE_TEXTURE2D_ARRAY_LOD(_RiverFrames,sampler_RiverFrames,uv,a,0);
+  if(_Interpolate<.5)return first;
+  return lerp(first,SAMPLE_TEXTURE2D_ARRAY_LOD(_RiverFrames,sampler_RiverFrames,uv,b,0),frac(f));
+ }
+ #else
+ float RiverRate(){return _Speed;}
+ float RiverClock(){return _Time.y;}
+ #endif
 
 
  #define RIVER_BAKED 1
@@ -70,12 +102,11 @@ SubShader{
  V vert(float3 p:POSITION,float2 uv:TEXCOORD0){
   // The fine solver pads the river bounds to whole 8x8 blocks.
   uv=p.xz/_BakeSize.xy+.5;
+  #if defined(_RIVER_ANIMATED)
+  p.y+=RiverFrame(uv).r;
+  #endif
   V o;
   o.ws=TransformObjectToWorld(p);o.pos=TransformWorldToHClip(o.ws);o.uv=uv;return o;
- }
- // Scale the moving UVs together so tiling preserves the speed in world space.
- float3 waterNormalTS(float2 uv,float phaseOffset){
-  return UnpackNormal(SAMPLE_TEXTURE2D(_Noise,sampler_Noise,uv*_Noise_ST.xy+_Noise_ST.zw+phaseOffset));
  }
  half4 frag(V i):SV_Target{
   float4 data=SAMPLE_TEXTURE2D(_BakedFlow,sampler_BakedFlow,i.uv);
@@ -85,15 +116,16 @@ SubShader{
   float2 v=_Encoded>.5 ? (data.rg*255.-128.)*(4./127.) : data.rg;
 
   float2 p=(i.uv-.5)*_BakeSize.xy;
-  float t=(_Phase+_Time.y*_Speed)*1.26;
-  float a=frac(t),b=frac(t+.5);
-  float2 flow=v*.32;
-  // Crossfade two time phases of the same map to hide the UV reset.
-  // The simulation moves the mesh and UVs only. Its slopes never enter water shading.
-  float phase=abs(2.*a-1.);
-  float3 waterTS=lerp(waterNormalTS((p-flow*(a-.5))*.87,0.),
-                      waterNormalTS((p-flow*(b-.5))*.87,2.34),phase);
-  float2 slope=-waterTS.xy*sign(_Noise_ST.xy)*_Ripple/max(waterTS.z,.001);
+  #if defined(_RIVER_ANIMATED)
+  float4 motion=RiverFrame(i.uv);
+  if(_FrameInfo.z>.5)foam=motion.g;
+  if(_FrameInfo.w>.5)v+=motion.ba;
+  #endif
+  float flowClock=_Phase + RiverClock() * _Speed;
+  float2 filteredV=RiverFilteredVelocity(i.uv,v);
+  float2 normalV=lerp(v,filteredV,_NormalFlowSmoothing);
+  float3 waterTS=RiverWaterNormal(p,normalV,flowClock,RiverRate());
+  float2 slope=-waterTS.xy*sign(_Noise_ST.xy)*_Ripple/max(waterTS.z,.2);
   float3 N=normalize(float3(-slope.x,1,-slope.y));
   float3 Vw=GetWorldSpaceNormalizeViewDir(i.ws);
   float2 uv=GetNormalizedScreenSpaceUV(i.pos);
@@ -128,7 +160,7 @@ SubShader{
   float opticalPath=rayGap;
   float density=1.-saturate(_Clarity);
   density*=density; // More control near the clear end of the slider.
-  float3 atten=exp(-_Absorb.rgb*opticalPath*density);
+  float3 atten=exp(-max(_Absorb.rgb,0.)*opticalPath*density);
   float3 color=lerp(_Deep.rgb,under,atten);
   float3 R=reflect(-Vw,N);
   float3 env=SAMPLE_TEXTURECUBE_LOD(_Sky,sampler_Sky,R,6.*_Roughness).rgb;
@@ -150,7 +182,7 @@ SubShader{
   float2 repeats=_FoamTex_ST.xy*_FoamTiling;
   float2 foamA,foamB;
   float foamBlend;
-  RiverFoamUV(p,i.uv,v,_Phase + _Time.y * _Speed,repeats,foamA,foamB,foamBlend);
+  RiverFoamUV(p,lerp(v,filteredV,_FoamFlowSmoothing),flowClock,repeats,foamA,foamB,foamBlend);
   float coarse=lerp(SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,foamA).r,
                     SAMPLE_TEXTURE2D(_FoamTex,sampler_FoamTex,foamB).r,foamBlend);
   float2x2 fineBasis=float2x2(2.48,-1.86,1.86,2.48);
@@ -199,6 +231,20 @@ SubShader{
   foamLit+=sun.color*_Glint*min(.92,.04*D*visibility*nl);
   foamLit+=_Reflection*foamF*(1.-.82*rough)*(.25*sky+.6*min(foamEnv,2.));
   color=lerp(color,foamLit,froth);
+  // World-space normals. Keep the debug surface independent of refraction and opacity.
+  if (_RiverNormalView > .5) {
+   float3 face = SafeNormalize(cross(dy,dx));
+   float3 normalWS = _RiverNormalView > 1.5 ? (face.y < 0 ? -face : face)
+                                           : SafeNormalize(lerp(N,foamN,froth));
+   normalWS.xz*=max(1.,_RiverNormalGain);
+   // Blue preview maps world up to B without changing the lighting normal.
+   float3 debugColor=SafeNormalize(normalWS)*.5+.5;
+   if (_RiverNormalXYZ < .5) debugColor=debugColor.xzy;
+   #if !defined(UNITY_COLORSPACE_GAMMA)
+   debugColor=SRGBToLinear(debugColor);
+   #endif
+   return half4(debugColor,1);
+  }
   return half4(color,coverage*_Opacity);
  }
  ENDHLSL

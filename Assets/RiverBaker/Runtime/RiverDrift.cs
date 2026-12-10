@@ -45,7 +45,7 @@ public sealed partial class StoneRunRiver {
         int stride=shapedBed && bed.width>1024 ? 4 : 1;
         int w=bed.width/stride,h=bed.height/stride;
         Color[] map;
-        if(stride==1)map=bed.GetPixels();
+        if(stride==1)map=ActiveBed.GetPixels();
         else{
             map=new Color[w*h];
             for(int y=0;y<h;y++)for(int x=0;x<w;x++)
