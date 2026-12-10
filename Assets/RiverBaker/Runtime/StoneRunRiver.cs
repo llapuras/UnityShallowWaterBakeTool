@@ -13,7 +13,6 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
     Texture2D ActiveBed=>movingBed?movingBed:bed;
     internal void UseBed(Texture2D map){
         movingBed=map;
-        if(!DriftMode||!CapturingStone)route=null;
     }
     public Camera view;
     [HideInInspector] public Shader ballShader;
@@ -87,6 +86,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
     }
     void OnDisable(){DisposeBall();Release();}
     void Release(){
+        ReleaseCurrent();
         if(riverTiles!=null){riverTiles.Release();riverTiles=null;}
         foreach(var rt in new[]{read,write,surface,level,nextLevel}) if(rt){
             rt.Release();if(Application.isPlaying) Destroy(rt);else DestroyImmediate(rt);
@@ -275,17 +275,21 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
     Vector4 ballForce;
     float sampledY=.27f;
     bool awaitingHeight,uiPress;
-    Rect Panel=>new Rect(14,14,336,46);
+    Rect Panel=>new Rect(14,14,DropFruit!=null?446:336,46);
     void OnGUI(){
         if(comparisonApplied || !Application.isPlaying)return;
         var old=GUI.backgroundColor;
         GUI.Box(Panel,GUIContent.none);
-        GUI.backgroundColor=ballMode?Color.white:new Color(.31f,.92f,.94f);
+        GUI.backgroundColor=ballMode||FruitMode?Color.white:new Color(.31f,.92f,.94f);
         if(GUI.Button(new Rect(20,20,104,34),"Pointer  [1]"))SelectMode(1);
         GUI.backgroundColor=ballMode&&!driftMode?new Color(1,.62f,.26f):Color.white;
         if(GUI.Button(new Rect(130,20,104,34),"Ball  [2]"))SelectMode(2);
         GUI.backgroundColor=ballMode&&driftMode?new Color(.25f,.83f,1f):Color.white;
         if(GUI.Button(new Rect(240,20,104,34),"Drift  [3]"))SelectMode(3);
+        if(DropFruit!=null){
+            GUI.backgroundColor=FruitMode?new Color(.62f,.92f,.38f):Color.white;
+            if(GUI.Button(new Rect(350,20,104,34),"Fruit  [4]"))SelectMode(4);
+        }
         GUI.backgroundColor=old;
     }
     void DisposeBall(){
@@ -315,7 +319,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
             awaitingHeight=false;
             if(!request.hasError){
                 Vector4 sample=request.GetData<Vector4>()[0];
-                sampledY=sample.x; sampledFlow=new Vector2(sample.y,sample.z);
+                if(!DriftMode)sampledY=sample.x;
             }
         });
     }
@@ -359,7 +363,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         ballForce=new Vector4(ballPos.x,ballPos.y,velocity.x,velocity.y);
         if(!ballObject)CreateBall();
         ballObject.SetActive(true);
-        float level=SystemInfo.supportsAsyncGPUReadback?sampledY:RestLevel(ballPos);
+        float level=DriftMode||SystemInfo.supportsAsyncGPUReadback?sampledY:RestLevel(ballPos);
         float floor=ActiveBed.isReadable?ActiveBed.GetPixelBilinear(.5f+ballPos.x/Extent.x,.5f+ballPos.y/Extent.y).r:-10f;
         float y=Mathf.Max(floor+ballRadius,level+ballRadius*.22f+altitude);
         altitude=Mathf.Max(altitude,Mathf.Min(0,floor+ballRadius*.78f-level));
@@ -378,7 +382,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         contactRadius=ballRadius*Mathf.Sqrt(1-above*above);
         ballObject.transform.localPosition=new Vector3(ballPos.x,y,ballPos.y);
         ballObject.transform.localScale=Vector3.one*(ballRadius*2f);
-        SampleLevel();
+        if(!DriftMode)SampleLevel();
     }
     static float Axis(KeyCode plus,KeyCode minus){
         return (Input.GetKey(plus)?1:0)-(Input.GetKey(minus)?1:0);
@@ -389,6 +393,7 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
         if(Input.GetKeyDown(KeyCode.Alpha1))SelectMode(1);
         if(Input.GetKeyDown(KeyCode.Alpha2))SelectMode(2);
         if(Input.GetKeyDown(KeyCode.Alpha3))SelectMode(3);
+        if(Input.GetKeyDown(KeyCode.Alpha4))SelectMode(4);
         SetViewMode();
         Vector3 mouse=Input.mousePosition;
         bool overPanel=Panel.Contains(new Vector2(mouse.x,Screen.height-mouse.y));
@@ -400,7 +405,11 @@ public sealed partial class StoneRunRiver : MonoBehaviour {
             DriveBall(Application.isFocused?Vector3.ClampMagnitude(axes,1):Vector3.zero,Mathf.Min(Time.deltaTime,.05f));
         }else{
             if(ballObject && ballObject.activeSelf)ballObject.SetActive(false);
-            if(view && Input.GetMouseButton(0) && !uiPress && !overPanel && view.pixelRect.Contains(mouse)){
+            if(FruitMode){
+                if(view && Application.isFocused && !overPanel && Input.GetMouseButtonDown(0) &&
+                   view.pixelRect.Contains(mouse) && !Input.GetKey(KeyCode.LeftShift) && !Input.GetKey(KeyCode.RightShift))
+                    DropFruit?.Invoke(view.ScreenPointToRay(mouse));
+            }else if(view && Input.GetMouseButton(0) && !uiPress && !overPanel && view.pixelRect.Contains(mouse)){
                 var worldRay=view.ScreenPointToRay(mouse);
                 var ray=new Ray(transform.InverseTransformPoint(worldRay.origin),transform.InverseTransformVector(worldRay.direction));
                 if(PickSurface(ray,out float dist)){

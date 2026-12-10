@@ -7,6 +7,9 @@ namespace StoneRun.RuntimeDemo {
         public Transform rocks;
         [Tooltip("在游戏视图按住 Shift 和鼠标左键拖动一块石头。")]
         public bool dragInGame=true;
+        [Tooltip("打开配置资产可编辑 Fruit Models 数组。")]
+        public FruitDropLibrary fruitLibrary;
+        RiverFruitDrops fruitDrops;
         StoneRunRiver river;
         readonly List<RiverStone> stones=new List<RiverStone>();
         Texture2D ground,dynamicMap;
@@ -17,10 +20,17 @@ namespace StoneRun.RuntimeDemo {
         public Texture2D CurrentBed=>dynamicMap;
         void OnEnable(){
             river=GetComponent<StoneRunRiver>();
+            if (!fruitLibrary) fruitLibrary = Resources.Load<FruitDropLibrary>("StoneRunFruit");
+            fruitDrops = new RiverFruitDrops(river);
+            river.DropFruit = DropFruit;
             river.RefreshBed=Sync;
             Sync();
         }
+        void DropFruit(Ray ray) => fruitDrops.Drop(ray, fruitLibrary);
         void OnDisable(){
+            if (river) river.DropFruit = null;
+            fruitDrops?.Clear();
+            fruitDrops = null;
             if(river){
                 river.RefreshBed=null;river.CapturingStone=false;
                 river.UseBed(null);
@@ -84,6 +94,7 @@ namespace StoneRun.RuntimeDemo {
         }
         void Update(){
             if(!Application.IsPlaying(gameObject)||!river)return;
+            if (!river.ShowingBake) fruitDrops?.Update(Mathf.Min(Time.deltaTime, .05f), fruitLibrary ? fruitLibrary.waterDensity : 1000f);
             if(!dragInGame||!river.view||river.ShowingBake||!Input.GetMouseButton(0)||!Application.isFocused){
                 EndDrag();return;
             }

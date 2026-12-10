@@ -22,6 +22,14 @@
 
 在 Scene 里展开 `Stone Run Runtime → Rocks (195)`，选中一块石头即可编辑。在 Game 里按住 **Shift + 鼠标左键** 可以拖动石头。每块石头的 **Blocks Water** 开关和 **Obstruction** 滑块分别控制是否挡水和挡水程度。
 
+### StoneRunRuntime · 投放漂浮物
+
+运行 StoneRunRuntime，在 Game 视图按 **4**（或点击 **Fruit [4]**），再用**鼠标左键点击河面**。每点一次，就有一个随机水果从点击处上方落下。试试点在同一块石头的两侧，观察水流把水果分别带向哪里。
+
+![水果落入河中，随水流从岩石两侧漂过](docs/fruit-drift.gif)
+
+默认可投放苹果、梨、柠檬和芒果。选中 `StoneRunFruit` 配置资产，把模型或 Prefab 拖进 **Fruit Models** 数组，就能投放自己的物体。在 Prefab 的 **River Float Body → Density** 中可调整平均密度。默认水密度为 1000 kg/m³，物体密度较低时会浮起，较高时会下沉。
+
 ## 快速上手
 
 1. 打开 StoneRun，退出 Play 模式，选择 **Tools → River Baker**。
